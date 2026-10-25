@@ -49,6 +49,8 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m 'chore: Speiseplan-Daten aktualisieren'
             git push
+          else
+            echo 'Keine Datenänderung – kein Commit und kein Netlify-Deploy.'
           fi
       - name: Warnungen als GitHub-Issue melden
         if: always()

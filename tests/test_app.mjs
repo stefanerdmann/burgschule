@@ -10,7 +10,7 @@ test('mobile app renders dishes, blocks uncertain days and navigates dates', asy
   const url = 'https://burgschule-nieder-olm.de/wp-content/uploads/plan.pdf';
   const timestamp = '2026-09-29T09:00:00Z';
   const data = {
-    schema: 1, checked_at: timestamp, sources: {
+    schema: 1, published_at: '2026-08-10T06:00:00Z', sources: {
       [url]: { url, start: '2026-08-10', end: '2026-10-02' },
     },
     days: {
@@ -45,6 +45,17 @@ test('mobile app renders dishes, blocks uncertain days and navigates dates', asy
     assert.equal(window.document.querySelector('#screen-info').hidden, true);
     assert.equal(window.document.querySelector('.tab[data-screen="day"]').getAttribute('aria-current'), 'page');
     assert.match(window.document.querySelector('#provenance a').href, /^https:\/\/burgschule-nieder-olm.de\//);
+    // A still-valid plan can be weeks old without implying a missed check.
+    assert.equal(window.document.querySelector('#connection').hidden, true);
+    assert.match(window.document.querySelector('#info-status').textContent, /Datenstand veröffentlicht: 10\.08\.2026/);
+    assert.ok(!window.document.querySelector('#provenance').textContent.includes('zuletzt geprüft'));
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: false });
+    window.dispatchEvent(new window.Event('offline'));
+    assert.match(window.document.querySelector('#connection').textContent, /Offline/);
+    assert.equal(window.document.querySelector('#connection').hidden, false);
+    Object.defineProperty(window.navigator, 'onLine', { configurable: true, value: true });
+    window.dispatchEvent(new window.Event('online'));
+    assert.equal(window.document.querySelector('#connection').hidden, true);
 
     assert.equal(window.document.querySelectorAll('.day').length, 5);
     window.document.querySelectorAll('.day')[4].click();
@@ -93,7 +104,8 @@ test('Saturday opens the next Monday, with no weekend choices or misleading Toda
   window.document.write(html);
   const realDate = globalThis.Date;
   const oldInterval = globalThis.setInterval;
-  const timestamp = '2026-10-03T09:00:00Z';
+  let timestamp = '2026-10-03T09:00:00Z';
+  let tick;
   class Saturday extends realDate {
     constructor(...args) { super(...(args.length ? args : [timestamp])); }
     static now() { return realDate.parse(timestamp); }
@@ -105,11 +117,13 @@ test('Saturday opens the next Monday, with no weekend choices or misleading Toda
       location: { configurable: true, value: window.location },
       navigator: { configurable: true, value: window.navigator },
       fetch: { configurable: true, value: async () => new Response(JSON.stringify({
-        schema: 1, checked_at: timestamp, sources: {}, days: {
+        schema: 1, checked_at: timestamp, sources: {
+          plan: { start: '2026-10-05', end: '2026-10-09' },
+        }, days: {
           '2026-10-05': { status: 'ok', menu_i: 'Nudeln', menu_ii: 'Gemüse', dessert: 'Apfel' },
         },
       }), { status: 200 }) },
-      setInterval: { configurable: true, value: () => 0 },
+      setInterval: { configurable: true, value: (callback) => { tick = callback; return 0; } },
       Date: { configurable: true, value: Saturday },
     });
     await import('../site/app.mjs?weekend-test');
@@ -117,6 +131,8 @@ test('Saturday opens the next Monday, with no weekend choices or misleading Toda
     assert.equal(window.document.querySelector('#selected-date').dateTime, '2026-10-05');
     assert.equal(window.document.querySelector('#day-tab-label').textContent, 'Montag');
     assert.match(window.document.querySelector('#menu').textContent, /Nudeln/);
+    // Legacy checked_at snapshots remain readable, without claiming a live check.
+    assert.match(window.document.querySelector('#info-status').textContent, /Datenstand veröffentlicht/);
     assert.equal(window.document.querySelectorAll('.day').length, 5);
     assert.deepEqual([...window.document.querySelectorAll('.day-name')].map((node) => node.textContent), ['Mo', 'Di', 'Mi', 'Do', 'Fr']);
     window.document.querySelector('.tab[data-screen="week"]').click();
@@ -128,6 +144,13 @@ test('Saturday opens the next Monday, with no weekend choices or misleading Toda
     window.dispatchEvent(new window.Event('popstate'));
     assert.equal(window.document.querySelector('#selected-date').dateTime, '2026-10-05');
     assert.equal(new URL(window.location.href).searchParams.get('tag'), '2026-10-05');
+    // A real plan expiry, unlike an old publication date, still warrants a notice.
+    timestamp = '2026-10-12T09:00:00Z';
+    tick();
+    assert.equal(window.document.querySelector('#connection').hidden, false);
+    assert.match(window.document.querySelector('#connection').textContent, /deckt den aktuellen Tag nicht mehr ab/);
+    assert.match(window.document.querySelector('#menu').textContent, /Kein Eintrag/);
+    assert.ok(!window.document.querySelector('#menu').textContent.includes('Nudeln'));
   } finally {
     globalThis.Date = realDate;
     globalThis.setInterval = oldInterval;

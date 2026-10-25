@@ -31,11 +31,20 @@ Danach:
 3. Workflow **Speiseplan täglich aktualisieren** einmal über `workflow_dispatch` manuell starten. Danach läuft er täglich um 06:00 UTC (GitHub kann geplante Starts verzögern). Ein aktualisierter Daten-Commit auf dem Default-Branch löst regulär den Netlify-Git-Deploy aus. Falls nicht, Netlify-Git-Integration und Push-Webhooks prüfen. https://docs.netlify.com/deploy/create-deploys/ 
 4. Testweise PDF-Link, Tagesnavigation, PWA-Installation, Offline-Nutzung, Rechtsseiten und Mobilansicht auf iPhone/Android prüfen. GitHub-Benachrichtigungen für Issues aktivieren, damit Warnungen tatsächlich ankommen.
 
+## Deploys und Netlify-Credits sparen
+
+Die tägliche Prüfung läuft weiterhin auf GitHub Actions, aber **ein unveränderter Plan erzeugt keinen Commit und damit keinen neuen Netlify-Deploy**. Menüs, Tagesstatus, Quellen/Prüfsummen, neue Pläne und der Ablauf eines Plans zählen als Änderungen. Warnungen allein lösen keinen Daten-Deploy aus; sie werden weiterhin über GitHub Issues gemeldet.
+
+- `published_at` bezeichnet den Veröffentlichungsstand der erzeugten Daten, nicht die letzte tägliche Prüfung. Bestehende `checked_at`-Snapshots bleiben bis zur nächsten Inhaltsänderung unverändert und werden in der App ebenfalls nur als Datenstand bezeichnet.
+- Der aktuelle Prüflauf ist im Actions-Log und in der Lauf-Zusammenfassung sichtbar. `import-warnings.json` enthält den tatsächlichen Prüfzeitpunkt, bleibt aber lokal auf dem Runner und wird nicht versioniert.
+- Ein alter Veröffentlichungszeitpunkt allein ist kein Fehler: Ein gültiger Acht-Wochen-Plan muss nicht täglich neu veröffentlicht werden. Offline-Hinweise, fehlende Tagesdaten und abgelaufene Pläne bleiben erkennbar. Die App kennt den Erfolg des letzten GitHub-Prüflaufs nicht live; dafür den verlinkten Workflow unter „Info“ prüfen.
+- App-Änderungen auf dem Produktionsbranch lösen weiterhin reguläre Deploys aus. Es handelt sich um eine Reduktion unnötiger Deploys, nicht um einen vollständigen Kostenstopp; Requests und Bandbreite können weiter Credits verbrauchen.
+
 ## Verarbeitung und Fehlerverhalten
 
 - Scrapling sucht nach PDF-Links auf „Aktuelles“, bei fehlendem/bald ablaufendem Plan zusätzlich auf begrenzt vielen internen Seiten aus der Schul-Sitemap. Zugelassen sind nur HTTPS-PDFs auf `burgschule-nieder-olm.de`; alte Pläne werden nicht als aktuelle Kandidaten behandelt.
 - PyMuPDF nutzt **Koordinaten statt PDF-Lesereihenfolge**. Jede Seite braucht fünf aufeinanderfolgende Wochentage, Menü I, Menü II und Dessert. Texte außerhalb erkannter Zellen, fehlende Felder oder unvollständige Klammern sperren den betreffenden Tag. Unbekanntes Layout bzw. Scan wird nicht ungeprüft publiziert. Das Original-PDF ist per Tag verlinkt.
-- Nur noch gültige veröffentlichte Pläne werden als Tagesdaten gehalten. Wenn kein Plan für heute vorliegt oder eine aktualisierte PDF nicht sicher lesbar ist, keine Gerichte erfinden und niemals einen abgelaufenen Tag als „heute“ zeigen. Offline-Daten sind mit dem Zeitpunkt des letzten Abrufs gekennzeichnet.
+- Nur noch gültige veröffentlichte Pläne werden als Tagesdaten gehalten. Wenn kein Plan für heute vorliegt oder eine aktualisierte PDF nicht sicher lesbar ist, keine Gerichte erfinden und niemals einen abgelaufenen Tag als „heute“ zeigen. Offline-Daten sind als gespeicherte Kopie mit dem Veröffentlichungsstand gekennzeichnet.
 - Warnungen – auch wenn ein Nachfolgeplan binnen sieben Tagen fehlt – werden als **ein aktualisiertes GitHub-Issue** geführt und bei Entwarnung geschlossen. Der Betreiber muss bei neuem PDF-Layout den Parser korrigieren; ein manueller Datenimport ist nicht vorgesehen. Sind Issues deaktiviert oder fehlen Actions-Berechtigungen, kann diese Benachrichtigung fehlschlagen.
 - PDFs werden nicht ins Repo kopiert. `site/data/menu.json` enthält nur die aus öffentlichen PDFs gelesenen Texte, Quellenadressen und Prüfsummen. `import-warnings.json` wird lokal erzeugt und nicht veröffentlicht. Die Webseite ruft die Schulwebsite nicht bei jedem Besuch ab.
 

@@ -2,12 +2,14 @@ import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import pymupdf
 
 from scripts.pdf_menu import LayoutError, clean_text, parse_pdf
-from scripts.update import HOME, PRIMARY, pdf_links, update
+from scripts.update import HOME, PRIMARY, main, pdf_links, update
 
 
 def sample_pdf(weeks=8, broken=None, missing_header=False):
@@ -129,6 +131,76 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(result['sources'], {})
         self.assertEqual(result['fallback_pdf']['url'], url)
         self.assertIn('Kein aktueller Speiseplan gefunden', warnings)
+
+    def test_unchanged_checks_keep_snapshot_even_when_warnings_change(self):
+        url = HOME + '/Speiseplan.pdf'
+        inputs = {PRIMARY: f'<a href="{url}">Speiseplan</a>'.encode(), url: sample_pdf()}
+        kwargs = {'get': lambda u: inputs[u], 'pages': lambda: []}
+        old, warnings = update(date(2026, 9, 21), **kwargs)
+        self.assertIn('published_at', old)
+        self.assertEqual(warnings, [])
+        old['published_at'] = '2026-08-10T06:00:00+00:00'
+        # Repeated daily/manual checks, including new expiry warnings, do not
+        # generate a new timestamp or a paid production deploy.
+        result, warnings = update(date(2026, 9, 29), old, **kwargs)
+        self.assertEqual(result, old)
+        self.assertTrue(warnings)
+        legacy = dict(old)
+        legacy['checked_at'] = legacy.pop('published_at')
+        result, _ = update(date(2026, 9, 30), legacy, **kwargs)
+        self.assertEqual(result, legacy)
+
+    def test_real_changes_and_expiry_publish_but_not_every_subsequent_check(self):
+        url = HOME + '/Speiseplan.pdf'
+        inputs = {PRIMARY: f'<a href="{url}">Speiseplan</a>'.encode(), url: sample_pdf()}
+        kwargs = {'get': lambda u: inputs[u], 'pages': lambda: []}
+        old, _ = update(date(2026, 9, 21), **kwargs)
+        old['published_at'] = '2026-08-10T06:00:00+00:00'
+        inputs[url] = sample_pdf(broken=2)
+        result, _ = update(date(2026, 9, 22), old, **kwargs)
+        self.assertNotEqual(result, old)
+        self.assertNotEqual(result['published_at'], old['published_at'])
+        self.assertEqual(result['days']['2026-08-12']['status'], 'uncertain')
+        again, _ = update(date(2026, 9, 23), result, **kwargs)
+        self.assertEqual(again, result)
+        expired, _ = update(date(2026, 10, 3), result, **kwargs)
+        self.assertEqual(expired['days'], {})
+        self.assertEqual(expired['sources'], {})
+        again, _ = update(date(2026, 10, 4), expired, **kwargs)
+        self.assertEqual(again, expired)
+
+    def test_network_error_only_does_not_republish_unchanged_snapshot(self):
+        url = HOME + '/Speiseplan.pdf'
+        inputs = {PRIMARY: f'<a href="{url}">Speiseplan</a>'.encode(), url: sample_pdf()}
+        old, _ = update(date(2026, 9, 21), get=lambda u: inputs[u], pages=lambda: [])
+        def unavailable(url):
+            raise TimeoutError('offline')
+        result, warnings = update(date(2026, 9, 22), old, get=unavailable, pages=lambda: [])
+        self.assertEqual(result, old)
+        self.assertTrue(any('nicht erreichbar' in warning for warning in warnings))
+
+    def test_unchanged_main_does_not_rewrite_file_but_records_check(self):
+        with TemporaryDirectory() as directory:
+            data_path = Path(directory) / 'menu.json'
+            warnings_path = Path(directory) / 'warnings.json'
+            summary_path = Path(directory) / 'summary.md'
+            old = {'schema': 1, 'published_at': '2026-08-10T06:00:00+00:00', 'days': {}, 'sources': {}}
+            # Nonstandard formatting makes an accidental rewrite detectable.
+            original = json.dumps(old, separators=(',', ':'))
+            data_path.write_text(original)
+            before = data_path.stat().st_mtime_ns
+            with patch('scripts.update.DATA', data_path), patch('scripts.update.WARNINGS', warnings_path), \
+                 patch('scripts.update.update', return_value=(old, ['Testwarnung'])), \
+                 patch('sys.argv', ['update']), \
+                 patch.dict('os.environ', {'GITHUB_STEP_SUMMARY': str(summary_path)}):
+                self.assertEqual(main(), 0)
+            self.assertEqual(data_path.read_text(), original)
+            self.assertEqual(data_path.stat().st_mtime_ns, before)
+            report = json.loads(warnings_path.read_text())
+            self.assertFalse(report['changed'])
+            self.assertIn('checked_at', report)
+            self.assertEqual(report['warnings'], ['Testwarnung'])
+            self.assertIn('Keine Datenänderung', summary_path.read_text())
 
     def test_published_json_shape(self):
         snapshot = json.loads((Path(__file__).resolve().parents[1] / 'site/data/menu.json').read_text())

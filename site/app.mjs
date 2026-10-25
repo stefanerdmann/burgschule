@@ -166,12 +166,14 @@ function renderDaily() {
   const source = entry?.source && sources[entry.source]
     ? sources[entry.source]
     : Object.values(sources).sort((a, b) => b.end.localeCompare(a.end))[0];
-  const checked = state.data?.checked_at ? new Date(state.data.checked_at) : null;
-  if (checked && !Number.isNaN(checked.getTime())) {
-    const label = `Daten zuletzt geprüft: ${new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'medium', timeStyle: 'short' }).format(checked)} Uhr.`;
+  // Older snapshots use checked_at. It is a snapshot date, not a live heartbeat.
+  const timestamp = state.data?.published_at || state.data?.checked_at;
+  const published = timestamp ? new Date(timestamp) : null;
+  if (published && !Number.isNaN(published.getTime())) {
+    const label = `Datenstand veröffentlicht: ${new Intl.DateTimeFormat('de-DE', { timeZone: 'Europe/Berlin', dateStyle: 'medium', timeStyle: 'short' }).format(published)} Uhr.`;
     provenance.append(element('p', '', label));
     $('info-status').textContent = label;
-  } else $('info-status').textContent = 'Kein Prüfzeitpunkt verfügbar.';
+  } else $('info-status').textContent = 'Kein Veröffentlichungszeitpunkt verfügbar.';
   if (source) {
     provenance.append(element('p', '', `Originalplan: ${formatDate(source.start, { day: 'numeric', month: 'numeric', year: 'numeric' })} – ${formatDate(source.end, { day: 'numeric', month: 'numeric', year: 'numeric' })}.`));
   }
@@ -188,13 +190,13 @@ function renderDaily() {
 
 function renderConnection() {
   const banner = $('connection');
-  const checked = state.data?.checked_at ? Date.parse(state.data.checked_at) : NaN;
-  const old = !Number.isNaN(checked) && Date.now() - checked > 3 * 86400000;
-  banner.hidden = !(state.offlineCopy || !navigator.onLine || old || state.loadError);
+  const sources = Object.values(state.data?.sources || {});
+  const expired = sources.length > 0 && sources.every((source) => source.end < state.homeDay);
+  banner.hidden = !(state.offlineCopy || !navigator.onLine || expired || state.loadError);
   if (!banner.hidden) {
     banner.textContent = state.loadError ? 'Der Plan konnte nicht geladen werden. Bitte das Original auf der Schulwebsite prüfen.'
       : state.offlineCopy || !navigator.onLine ? 'Offline: Es wird der zuletzt geladene Datenstand angezeigt. Änderungen sind möglicherweise noch nicht enthalten.'
-        : 'Dieser Datenstand wurde seit mehr als drei Tagen nicht aktualisiert. Bitte das Original-PDF prüfen.';
+        : 'Der gespeicherte Plan deckt den aktuellen Tag nicht mehr ab. Bitte die Schulwebsite prüfen.';
   }
 }
 

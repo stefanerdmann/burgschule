@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 from urllib.parse import urljoin, urlsplit
@@ -237,9 +238,17 @@ def update(today: date, previous: dict | None = None,
     elif discovered:
         latest = max((source for source, _ in discovered.values()), key=lambda s: s["end"])
         fallback = {"url": latest["url"], "label": latest["label"]}
-    data = {"schema": 1, "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "school_url": PRIMARY, "fallback_pdf": fallback,
+    data = {"schema": 1, "school_url": PRIMARY, "fallback_pdf": fallback,
             "sources": sources, "days": dict(sorted(days.items()))}
+    # Check daily, publish only when content/availability/source metadata changes.
+    # A check timestamp alone must not cause a paid Netlify production deploy.
+    # Preserve legacy snapshots (checked_at) byte-for-byte until content changes.
+    old_content = {key: value for key, value in previous.items()
+                   if key not in ("checked_at", "published_at")}
+    if data == old_content:
+        data = previous
+    else:
+        data["published_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
     return data, list(dict.fromkeys(warnings))
 
 
@@ -252,18 +261,33 @@ def main() -> int:
     from zoneinfo import ZoneInfo
     today = args.today or datetime.now(ZoneInfo("Europe/Berlin")).date()
     old = json.loads(DATA.read_text(encoding="utf-8")) if DATA.exists() else None
+    changed = False
     try:
         data, warnings = update(today, old)
-        DATA.parent.mkdir(parents=True, exist_ok=True)
-        DATA.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        changed = data != old
+        if changed:
+            DATA.parent.mkdir(parents=True, exist_ok=True)
+            DATA.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        print("Neue Speiseplandaten für die Veröffentlichung erzeugt." if changed else
+              "Speiseplandaten unverändert – kein Daten-Commit und kein neuer Deploy nötig.")
     except Exception as exc:
         warnings = [f"Unerwarteter Fehler im Import: {type(exc).__name__}: {exc}"]
-    WARNINGS.write_text(json.dumps({"warnings": warnings}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    checked_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    WARNINGS.write_text(json.dumps({"checked_at": checked_at, "changed": changed,
+                                    "warnings": warnings}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    fatal = any(w.startswith("Unerwarteter Fehler") for w in warnings)
+    if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
+        status = ("Import abgebrochen; letzter Datenstand bleibt erhalten." if fatal else
+                  "Daten geändert; der folgende Workflow-Schritt übernimmt den Commit." if changed else
+                  "Keine Datenänderung; kein neuer Daten-Deploy erforderlich.")
+        with open(summary, "a", encoding="utf-8") as report:
+            report.write(f"## Speiseplan-Prüfung\n\nPrüflauf (UTC): {checked_at}\n\n"
+                         f"{status}\n\nWarnungen: {len(warnings)}. Details siehe Log und Warnungs-Issue.\n")
     for warning in warnings:
         print("WARNUNG:", warning)
     # A handled import error is reported through a GitHub Issue, not by losing
     # the last successful Netlify build. Fatal errors are also returned as such.
-    return 0 if not any(w.startswith("Unerwarteter Fehler") for w in warnings) else 1
+    return 1 if fatal else 0
 
 
 if __name__ == "__main__":
