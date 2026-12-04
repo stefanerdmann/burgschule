@@ -2,7 +2,7 @@
   "schema": 1,
   "school_url": "https://burgschule-nieder-olm.de/aktuelles/",
   "fallback_pdf": {
-    "url": "https://burgschule-nieder-olm.de/wp-content/uploads/2026/11/VBG_Nieder-Olm_Speiseplan_KW48-1.pdf",
+    "url": "https://burgschule-nieder-olm.de/wp-content/uploads/2026/12/SPEISEPLAN-KW-50.pdf",
     "label": "Speiseplan vom https://burgschule-nieder-olm.de/wp-content/uploads/2026/11/VBG_Nieder-Olm_Speiseplan_KW48-"
   },
   "sources": {
@@ -334,5 +334,5 @@
       "source": "https://burgschule-nieder-olm.de/wp-content/uploads/2026/10/VBG_Nieder-Olm_Speiseplan_8-Wochen_19.10.-11.12.2026.pdf"
     }
   },
-  "published_at": "2026-11-18T15:24:30+00:00"
+  "published_at": "2026-12-04T14:33:17+00:00"
 }
